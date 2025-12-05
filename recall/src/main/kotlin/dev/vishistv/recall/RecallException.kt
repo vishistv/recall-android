@@ -14,7 +14,7 @@ public sealed class RecallException(message: String, cause: Throwable? = null) :
     public class DownloadFailed(public val url: String, cause: Throwable? = null) :
         RecallException("Download failed for $url", cause)
 
-    /** An [Embedder] returned a vector whose length does not match its declared [Embedder.dimensions]. */
+    /** A model or [Embedder] produced vectors of a different length than the declared [Embedder.dimensions]. */
     public class DimensionMismatch(public val expected: Int, public val actual: Int) :
         RecallException("Embedder promised $expected dimensions but returned $actual")
 }
