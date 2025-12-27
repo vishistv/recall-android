@@ -36,12 +36,7 @@ internal class VectorIndex(private val dimensions: Int) {
     fun topK(query: FloatArray, k: Int): List<ScoredChunk> {
         require(query.size == dimensions) { "Expected $dimensions dimensions, got ${query.size}" }
         val top = TopK(k)
-        for (row in 0 until rows.size) {
-            val base = row * dimensions
-            var dot = 0f
-            for (d in 0 until dimensions) dot += matrix[base + d] * query[d]
-            top.offer(ids[row], dot)
-        }
+        for (row in 0 until rows.size) top.offer(ids[row], dot(matrix, row * dimensions, query))
         return top.toList()
     }
 
