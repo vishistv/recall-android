@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "recall-android"
 
 include(":recall")
+include(":sample")
