@@ -1,0 +1,127 @@
+package dev.vishistv.recall.sample
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.vishistv.recall.DownloadState
+import dev.vishistv.recall.ModelDownloader
+import dev.vishistv.recall.ModelSource
+import dev.vishistv.recall.OnnxEmbedder
+import dev.vishistv.recall.Recall
+import dev.vishistv.recall.RecallConfig
+import dev.vishistv.recall.SearchMode
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.measureTimedValue
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class NotesViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val store = NotesStore(application)
+    private val files = ModelFiles(application)
+    private var embedder: OnnxEmbedder? = null
+    private var recall: Recall? = null
+    private var setup: Job? = null
+
+    private val request = MutableStateFlow(SearchRequest("", SearchMode.Hybrid, null))
+    private val mutableState = MutableStateFlow<SampleState>(SampleState.Preparing("Checking model files", null))
+
+    val state: StateFlow<SampleState> = mutableState.asStateFlow()
+
+    init {
+        retry()
+    }
+
+    fun retry() {
+        setup?.cancel()
+        setup = viewModelScope.launch { prepare() }
+    }
+
+    fun setQuery(query: String) = request.update { it.copy(query = query) }
+
+    fun setMode(mode: SearchMode) = request.update { it.copy(mode = mode) }
+
+    fun setTopic(topic: Topic?) = request.update { it.copy(topic = topic) }
+
+    override fun onCleared() {
+        recall?.close()
+        embedder?.close()
+    }
+
+    private suspend fun prepare() {
+        try {
+            download(files.model, "model")
+            download(files.vocab, "vocabulary")
+            mutableState.value = SampleState.Preparing("Loading model", null)
+            val embedder = OnnxEmbedder(getApplication(), files.model, files.vocab).also { embedder = it }
+            val recall = Recall.open(getApplication(), RecallConfig(embedder)).also { recall = it }
+            mutableState.value = SampleState.Preparing("Indexing notes", null)
+            val notes = store.load()
+            recall.index(notes.map { it.toDocument() })
+            mutableState.value = SampleState.Ready(notes, "", SearchMode.Hybrid, null, emptyList(), 0, recall.stats.value)
+            viewModelScope.launch { recall.stats.collect { stats -> updateReady { it.copy(stats = stats) } } }
+            request.collectLatest { search ->
+                updateReady { it.copy(query = search.query, mode = search.mode, topic = search.topic) }
+                if (search.query.isBlank()) {
+                    updateReady { it.copy(hits = emptyList(), latencyMs = 0) }
+                } else {
+                    delay(DEBOUNCE_MS)
+                    search(search)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            mutableState.value = SampleState.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun download(source: ModelSource.Download, label: String) {
+        ModelDownloader.ensure(source).collect { state ->
+            when (state) {
+                is DownloadState.Progress -> mutableState.value = SampleState.Preparing(
+                    step = "Downloading $label",
+                    fraction = state.totalBytes?.let { total -> state.bytesRead.toFloat() / total },
+                )
+                DownloadState.Done -> Unit
+                is DownloadState.Failed -> throw state.cause
+            }
+        }
+    }
+
+    private suspend fun search(search: SearchRequest) {
+        val recall = recall ?: return
+        val notes = ready()?.notes?.associateBy { it.id } ?: return
+        val filter: ((Map<String, String>) -> Boolean)? = search.topic?.let { topic ->
+            { metadata -> metadata[METADATA_TOPIC] == topic.name }
+        }
+        val (hits, elapsed) = measureTimedValue {
+            recall.search(search.query, limit = RESULT_LIMIT, mode = search.mode, filter = filter)
+        }
+        updateReady { current ->
+            current.copy(
+                hits = hits.mapNotNull { hit -> notes[hit.documentId]?.let { note -> NoteHit(note, hit) } },
+                latencyMs = elapsed.inWholeMilliseconds,
+            )
+        }
+    }
+
+    private fun ready(): SampleState.Ready? = mutableState.value as? SampleState.Ready
+
+    private fun updateReady(transform: (SampleState.Ready) -> SampleState.Ready) {
+        mutableState.update { if (it is SampleState.Ready) transform(it) else it }
+    }
+
+    private data class SearchRequest(val query: String, val mode: SearchMode, val topic: Topic?)
+
+    private companion object {
+        const val DEBOUNCE_MS = 150L
+        const val RESULT_LIMIT = 20
+    }
+}
