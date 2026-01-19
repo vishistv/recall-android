@@ -23,3 +23,6 @@ sealed interface SampleState {
 }
 
 data class NoteHit(val note: Note, val hit: Hit)
+
+/** The editor target: an existing note, or null for a new one. */
+data class Draft(val note: Note?)

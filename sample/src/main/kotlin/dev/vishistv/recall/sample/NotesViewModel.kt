@@ -10,6 +10,7 @@ import dev.vishistv.recall.OnnxEmbedder
 import dev.vishistv.recall.Recall
 import dev.vishistv.recall.RecallConfig
 import dev.vishistv.recall.SearchMode
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.measureTimedValue
 import kotlinx.coroutines.Job
@@ -31,8 +32,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     private val request = MutableStateFlow(SearchRequest("", SearchMode.Hybrid, null))
     private val mutableState = MutableStateFlow<SampleState>(SampleState.Preparing("Checking model files", null))
+    private val mutableDraft = MutableStateFlow<Draft?>(null)
 
     val state: StateFlow<SampleState> = mutableState.asStateFlow()
+    val draft: StateFlow<Draft?> = mutableDraft.asStateFlow()
 
     init {
         retry()
@@ -48,6 +51,39 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     fun setMode(mode: SearchMode) = request.update { it.copy(mode = mode) }
 
     fun setTopic(topic: Topic?) = request.update { it.copy(topic = topic) }
+
+    fun edit(note: Note?) {
+        mutableDraft.value = Draft(note)
+    }
+
+    fun closeEditor() {
+        mutableDraft.value = null
+    }
+
+    fun save(id: String?, title: String, body: String, topic: Topic) {
+        val note = Note(id ?: UUID.randomUUID().toString(), title.trim(), body.trim(), topic)
+        viewModelScope.launch {
+            val current = ready() ?: return@launch
+            val notes = if (id == null) listOf(note) + current.notes else current.notes.map { if (it.id == id) note else it }
+            store.save(notes)
+            recall?.index(note.toDocument())
+            updateReady { it.copy(notes = notes) }
+            mutableDraft.value = null
+            refreshResults()
+        }
+    }
+
+    fun delete(id: String) {
+        viewModelScope.launch {
+            val current = ready() ?: return@launch
+            val notes = current.notes.filterNot { it.id == id }
+            store.save(notes)
+            recall?.remove(id)
+            updateReady { it.copy(notes = notes) }
+            mutableDraft.value = null
+            refreshResults()
+        }
+    }
 
     override fun onCleared() {
         recall?.close()
@@ -110,6 +146,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 latencyMs = elapsed.inWholeMilliseconds,
             )
         }
+    }
+
+    private suspend fun refreshResults() {
+        if (request.value.query.isNotBlank()) search(request.value)
     }
 
     private fun ready(): SampleState.Ready? = mutableState.value as? SampleState.Ready
