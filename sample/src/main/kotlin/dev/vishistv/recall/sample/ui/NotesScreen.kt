@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +50,7 @@ fun NotesScreen(
     onModeChange: (SearchMode) -> Unit,
     onTopicChange: (Topic?) -> Unit,
     onOpen: (Note?) -> Unit,
+    onReset: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -61,6 +63,9 @@ fun NotesScreen(
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
+                },
+                actions = {
+                    IconButton(onClick = onReset) { Icon(Icons.Default.Refresh, contentDescription = "Reset sample notes") }
                 },
             )
         },

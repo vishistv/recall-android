@@ -38,6 +38,7 @@ fun SampleApp(viewModel: NotesViewModel = viewModel()) {
                     onModeChange = viewModel::setMode,
                     onTopicChange = viewModel::setTopic,
                     onOpen = viewModel::edit,
+                    onReset = viewModel::reset,
                 )
             }
         }

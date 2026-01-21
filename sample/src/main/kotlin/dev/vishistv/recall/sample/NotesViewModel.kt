@@ -85,6 +85,18 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Puts the seed notes back, which also exercises clearing the whole index. */
+    fun reset() {
+        viewModelScope.launch {
+            val recall = recall ?: return@launch
+            store.save(seedNotes)
+            recall.clear()
+            recall.index(seedNotes.map { it.toDocument() })
+            updateReady { it.copy(notes = seedNotes) }
+            refreshResults()
+        }
+    }
+
     override fun onCleared() {
         recall?.close()
         embedder?.close()
