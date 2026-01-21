@@ -14,11 +14,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +48,7 @@ fun NotesScreen(
     onQueryChange: (String) -> Unit,
     onModeChange: (SearchMode) -> Unit,
     onTopicChange: (Topic?) -> Unit,
+    onOpen: (Note?) -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -61,15 +64,18 @@ fun NotesScreen(
                 },
             )
         },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { onOpen(null) }) { Icon(Icons.Default.Add, contentDescription = "New note") }
+        },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             SearchField(state.query, onQueryChange)
             ModeSelector(state.mode, onModeChange)
             TopicFilter(state.topic, onTopicChange)
             if (state.query.isBlank()) {
-                NoteList(state.notes.filter { state.topic == null || it.topic == state.topic })
+                NoteList(state.notes.filter { state.topic == null || it.topic == state.topic }, onOpen)
             } else {
-                ResultList(state.hits, state.query, state.latencyMs)
+                ResultList(state.hits, state.query, state.latencyMs, onOpen)
             }
         }
     }
@@ -127,13 +133,13 @@ private fun TopicFilter(topic: Topic?, onTopicChange: (Topic?) -> Unit) {
 }
 
 @Composable
-private fun NoteList(notes: List<Note>) {
+private fun NoteList(notes: List<Note>, onOpen: (Note) -> Unit) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(notes, key = { it.id }) { note ->
-            Card(Modifier.fillMaxWidth()) {
+            Card(onClick = { onOpen(note) }, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text(note.title, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
@@ -152,7 +158,7 @@ private fun NoteList(notes: List<Note>) {
 }
 
 @Composable
-private fun ResultList(hits: List<NoteHit>, query: String, latencyMs: Long) {
+private fun ResultList(hits: List<NoteHit>, query: String, latencyMs: Long, onOpen: (Note) -> Unit) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -165,7 +171,7 @@ private fun ResultList(hits: List<NoteHit>, query: String, latencyMs: Long) {
             )
         }
         items(hits, key = { it.hit.documentId }) { result ->
-            Card(Modifier.fillMaxWidth()) {
+            Card(onClick = { onOpen(result.note) }, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Row(Modifier.fillMaxWidth()) {
                         Text(result.note.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
