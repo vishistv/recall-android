@@ -63,6 +63,27 @@ publishing {
             afterEvaluate {
                 from(components["release"])
             }
+
+            pom {
+                name = "Recall"
+                description = "On-device semantic and keyword search for Android with ONNX embeddings and SQLite"
+                url = "https://github.com/vishistv/recall-android"
+                licenses {
+                    license {
+                        name = "The Apache License, Version 2.0"
+                        url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+                    }
+                }
+                developers {
+                    developer {
+                        id = "vishistv"
+                        name = "Vishist Varugeese"
+                    }
+                }
+                scm {
+                    url = "https://github.com/vishistv/recall-android"
+                }
+            }
         }
     }
 }
