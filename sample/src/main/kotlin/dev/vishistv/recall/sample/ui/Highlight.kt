@@ -7,11 +7,11 @@ import androidx.compose.ui.text.font.FontWeight
 
 private val words = Regex("[\\p{L}\\p{N}]+")
 
-/** Bolds every occurrence of each query word inside [text], ignoring case. Single letters are skipped. */
+/** Bolds every whole word of [text] that matches a query word, ignoring case. Single letters are skipped. */
 fun highlight(text: String, query: String): AnnotatedString {
     val terms = words.findAll(query).map { it.value }.filter { it.length > 1 }.distinct().toList()
     if (terms.isEmpty()) return AnnotatedString(text)
-    val pattern = Regex(terms.joinToString("|") { Regex.escape(it) }, RegexOption.IGNORE_CASE)
+    val pattern = Regex("\\b(?:" + terms.joinToString("|") { Regex.escape(it) } + ")\\b", RegexOption.IGNORE_CASE)
     return buildAnnotatedString {
         append(text)
         for (match in pattern.findAll(text)) {
