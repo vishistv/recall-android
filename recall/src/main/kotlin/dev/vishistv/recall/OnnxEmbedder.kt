@@ -69,6 +69,9 @@ public class OnnxEmbedder(
         val environment = OrtEnvironment.getEnvironment()
         val session = OrtSession.SessionOptions().use { options ->
             options.setIntraOpNumThreads(INTRA_OP_THREADS)
+            // KleidiAI probes SME at load time, which raises SIGILL on emulators that advertise SME but cannot
+            // run it. The plain NEON kernels are more than fast enough for a model this small.
+            options.addConfigEntry(DISABLE_KLEIDIAI_KEY, "1")
             when (model) {
                 is ModelSource.Asset -> environment.createSession(open(model).use { it.readBytes() }, options)
                 is ModelSource.File -> environment.createSession(existing(model, model.file).absolutePath, options)
@@ -137,5 +140,6 @@ public class OnnxEmbedder(
         public const val DEFAULT_MAX_TOKENS: Int = 256
         private const val BATCH_SIZE = 16
         private const val INTRA_OP_THREADS = 2
+        private const val DISABLE_KLEIDIAI_KEY = "mlas.disable_kleidiai"
     }
 }
