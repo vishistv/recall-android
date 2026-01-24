@@ -170,7 +170,11 @@ private fun ResultList(hits: List<NoteHit>, query: String, latencyMs: Long, onOp
     ) {
         item {
             Text(
-                if (hits.isEmpty()) "No results in $latencyMs ms" else "${hits.size} results in $latencyMs ms",
+                when (hits.size) {
+                    0 -> "No results in $latencyMs ms"
+                    1 -> "1 result in $latencyMs ms"
+                    else -> "${hits.size} results in $latencyMs ms"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -180,11 +184,12 @@ private fun ResultList(hits: List<NoteHit>, query: String, latencyMs: Long, onOp
                 Column(Modifier.padding(16.dp)) {
                     Row(Modifier.fillMaxWidth()) {
                         Text(result.note.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        Text("%.3f".format(result.hit.score), style = MaterialTheme.typography.labelMedium)
+                        Text("%.4f".format(result.hit.score), style = MaterialTheme.typography.labelMedium)
                     }
                     Spacer(Modifier.height(4.dp))
+                    // The first chunk starts with the title line, which the card already shows.
                     Text(
-                        highlight(result.hit.chunkText, query),
+                        highlight(result.hit.chunkText.removePrefix(result.note.title).trimStart(), query),
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
