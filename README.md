@@ -207,3 +207,54 @@ works: a different ONNX model through `OnnxEmbedder` with a different `vocab.txt
 API, or a deterministic fake. The library's own end-to-end tests run against a fake that hashes words into
 random directions, which is how the whole pipeline is tested on the JVM without a model.
 
+## Size and speed
+
+- Model: `all-MiniLM-L6-v2` int8, 22.9 MB on disk plus a 232 KB vocabulary. Downloaded once by your app,
+  never bundled in the library.
+- ONNX Runtime: the `onnxruntime-android` package carries native code for four ABIs. Installed size grows by
+  about 32 MB for arm64-v8a alone (23 MB for armeabi-v7a), roughly 12 MB per ABI over the wire once the
+  store compresses it. Ship an App Bundle or split by ABI so a device only downloads its own.
+- Recall itself: the AAR is a few hundred kilobytes and depends on Room and kotlinx-serialization.
+
+Measured on the Android emulator (API 36, arm64 system image, Apple M-series host), so a mid range phone
+will be somewhat slower and a flagship similar or faster:
+
+| Operation | Time |
+| --- | --- |
+| Open: create the ONNX session and run one warm-up embedding | 0.8 to 0.9 s |
+| Index 22 notes (22 chunks, all new) | 1.09 s, about 50 ms per chunk |
+| Re-index the same notes unchanged | 64 ms, no embedding at all |
+| Keyword search | 2 to 9 ms |
+| Semantic search, warm | 6 to 20 ms including the query embedding |
+| Semantic search, first query after a pause | 60 to 130 ms |
+| Hybrid search, warm | 6 to 20 ms |
+
+Search time is dominated by embedding the query. The vector scan itself is a few microseconds per chunk.
+
+## Sample app
+
+`sample/` is a notes app that exercises every public feature: a first-launch download screen with a
+progress bar, about twenty seeded notes on recipes, travel, work, and code, a search bar with a segmented
+control for the three modes, topic chips that map to the metadata `filter`, results with the matched chunk
+(query terms in bold), the score, and the search latency, an editor that indexes on save and removes on
+delete, and a reset action that clears and reseeds the index. The APK is split by ABI because of the ONNX
+Runtime native libraries.
+
+```
+./gradlew :sample:installDebug
+```
+
+Try "vacation in japan" (matches "Kyoto in November" by meaning), "version control" (matches the git
+note), or "paris" in keyword mode.
+
+## Roadmap
+
+1. `observeSearch(query, mode)` returning a Flow that re-runs when the index changes.
+2. Multilingual embedder configuration with `paraphrase-multilingual-MiniLM-L12-v2`.
+3. An HNSW index option for indexes above 100k chunks, with a benchmark comparing it to brute force.
+4. Cross-encoder reranking of the top 20 hits as an optional stage.
+5. Store the embedder id with the index and rebuild automatically when the model changes.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
