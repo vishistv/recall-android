@@ -44,7 +44,7 @@ Then depend on the library:
 
 ```kotlin
 dependencies {
-    implementation("com.github.vishistv:recall-android:0.1.0")
+    implementation("com.github.vishistv.recall-android:recall:0.1.0")
 }
 ```
 
