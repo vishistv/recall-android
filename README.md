@@ -81,3 +81,129 @@ recall.close()
 embedder.close()
 ```
 
+## How it works
+
+Indexing:
+
+```
+text -> Chunker -> chunks -> WordPieceTokenizer -> token ids -> ONNX model -> mean pooling
+     -> L2 normalize -> float32 vectors -> SQLite (Room) + FTS4 table + in-memory matrix
+```
+
+Searching:
+
+```
+query -> embed -> dot product against every vector -> top 50 by cosine   \
+                                                                           -> reciprocal rank fusion -> filter -> group -> limit
+query -> escape -> FTS4 MATCH -> BM25 from matchinfo -> top 50 by score  /
+```
+
+The pieces, each its own small class:
+
+- `WordPieceTokenizer` loads `vocab.txt` and implements BERT basic tokenization (lowercase, strip accents,
+  split punctuation, isolate CJK characters) followed by greedy longest match WordPiece.
+- `OnnxEmbedder` owns one `OrtSession` on a dedicated thread, runs batches of up to 16 texts, and pools the
+  `last_hidden_state` output under the attention mask.
+- `Chunker` groups whole sentences up to `maxChars`, carries the tail of the previous chunk into the next one,
+  and splits sentences that are too long at whitespace.
+- Room stores `documents`, `chunks` (with the embedding as a little-endian float32 blob), and an external
+  content FTS4 table over the chunk text.
+- `VectorIndex` is a brute force scan over a contiguous `FloatArray` with a bounded min-heap for the top k.
+- Reciprocal rank fusion with `k = 60` merges the two ranked lists in hybrid mode.
+
+## API overview
+
+```kotlin
+public class Recall : AutoCloseable {
+    public companion object {
+        public suspend fun open(context: Context, config: RecallConfig): Recall
+    }
+    public suspend fun index(document: Document)
+    public suspend fun index(documents: List<Document>)
+    public suspend fun remove(documentId: String)
+    public suspend fun search(
+        query: String,
+        limit: Int = 10,
+        mode: SearchMode = SearchMode.Hybrid,
+        filter: ((Map<String, String>) -> Boolean)? = null,
+    ): List<Hit>
+    public suspend fun clear()
+    public val stats: StateFlow<IndexStats>
+}
+```
+
+`index` is an upsert. Re-indexing a document removes its old chunks, chunks the new text, and only embeds
+chunks whose text hash changed. If the same id appears twice in one list, the last one wins.
+
+```kotlin
+recall.search("kotlin flows", mode = SearchMode.Semantic)   // cosine similarity, 0 to 1
+recall.search("kotlin flows", mode = SearchMode.Keyword)    // BM25 over FTS4, exact words only
+recall.search("kotlin flows", mode = SearchMode.Hybrid)     // fusion of the two, default
+recall.search("kotlin flows", limit = 5) { it["kind"] == "code" }
+```
+
+What the score in a `Hit` means depends on the mode:
+
+- `Semantic`: cosine similarity between the query and the chunk, clamped to 0 to 1.
+- `Keyword`: a BM25 score computed from FTS4's `matchinfo`. Higher is better, no fixed range.
+- `Hybrid`: the reciprocal rank fusion score, `sum(1 / (60 + rank))` across the two lists. A chunk that is
+  first in both lists scores about 0.033; a chunk that appears in only one list scores at most 0.016. Use it
+  to order results, not to judge relevance in absolute terms.
+
+`filter` runs after retrieval on each hit's metadata and before `limit` is applied, so it never costs an
+extra database query. With `groupByDocument` (the default) only the best chunk of each document is returned.
+
+`stats` reports document and chunk counts along with the embedder id and its dimensions, and emits after
+every write.
+
+`ModelDownloader.ensure(source)` returns a `Flow<DownloadState>`. It streams to a temporary file, checks the
+SHA-256 when one was given, and renames into place, so a destination that exists is always complete. A
+destination that already exists with the right hash is not downloaded again.
+
+Errors you can act on are subclasses of `RecallException`: `ModelMissing`, `ChecksumMismatch`,
+`DownloadFailed`, and `DimensionMismatch`. Misuse (blank ids, a closed instance) fails with the usual
+`IllegalArgumentException` and `IllegalStateException`.
+
+## Configuration and customization
+
+```kotlin
+RecallConfig(
+    embedder = embedder,
+    chunking = Chunking(maxChars = 600, overlapChars = 80),
+    databaseName = "recall.db",
+    groupByDocument = true,
+    cacheVectorsInMemory = true,
+)
+```
+
+- `chunking`: chunks never exceed `maxChars`. The overlap is carried over only when the next sentence still
+  fits beside it, and it is cut back to a word boundary.
+- `databaseName`: one `Recall` per database. Use different names for different indexes.
+- `cacheVectorsInMemory`: on, every vector lives in RAM (1.5 KB per chunk at 384 dimensions) and a search is
+  one pass over a `FloatArray`. Off, semantic search pages through SQLite in blocks of 512 chunks, which is
+  slower but bounded in memory.
+
+`OnnxEmbedder` takes `maxTokens` (default 256), an `id` reported through `stats`, and the `dimensions` the
+model produces (default 384, checked against the model when it loads). It works with any BERT style export
+that takes `input_ids`, `attention_mask`, and optionally `token_type_ids` and returns `last_hidden_state`.
+KleidiAI kernels are turned off in the session options because the Android emulator on Apple silicon
+advertises SME without being able to execute it, which crashes session creation; the plain NEON kernels are
+plenty for a model this size.
+
+### Plugging in a different embedder
+
+`Embedder` is the only part of Recall that knows about a model:
+
+```kotlin
+public interface Embedder {
+    public val id: String
+    public val dimensions: Int
+    public suspend fun embed(texts: List<String>): List<FloatArray>
+}
+```
+
+Return one L2 normalized vector per input, in order, each `dimensions` long. Anything that satisfies that
+works: a different ONNX model through `OnnxEmbedder` with a different `vocab.txt`, a TFLite model, a remote
+API, or a deterministic fake. The library's own end-to-end tests run against a fake that hashes words into
+random directions, which is how the whole pipeline is tested on the JVM without a model.
+
